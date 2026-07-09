@@ -608,26 +608,3 @@ def review_prepared_full_text_records(
 
     print(f"\nSaved final JSON to: {output_json}")
     return reviewed
-
-def review_full_text_records(
-    records,
-    save_dir,
-    model_name,
-    gpu_profile_mb=None,
-    num_ctx=None,
-    num_batch=None,
-    num_gpu=None,
-    num_predict=None,
-    temperature=0,
-):
-    return review_prepared_full_text_records(
-        records,
-        save_dir,
-        model_name,
-        gpu_profile_mb=gpu_profile_mb,
-        num_ctx=num_ctx,
-        num_batch=num_batch,
-        num_gpu=num_gpu,
-        num_predict=num_predict,
-        temperature=temperature,
-    )
