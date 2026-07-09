@@ -4,7 +4,6 @@ Author: Vishal Patel (me_Unpredictable)
 Use: utils.py contains the shared configuration, prompts, file helpers, ollama helpers, and text/pdf utilities for the medical case report mining pipeline.
 """
 
-import json
 import os
 import re
 import shutil
@@ -24,8 +23,6 @@ from bs4 import BeautifulSoup
 DEFAULT_MODEL = "llama3.2:1b"
 OLLAMA_URL = "http://localhost:11434/api/generate"
 
-SEARCH_RESULTS_JSON = "search_results.json"
-CLEAN_RECORDS_JSON = "clean_pubmed_records.json"
 FINAL_JSON_NAME = "full_text_reviewed_records.json"
 
 DEFAULT_USER_AGENT = (
@@ -59,12 +56,18 @@ MCRMA | PubMed discovery -> full-text review -> verified case reports
 """
 
 
+# Use: enforce a minimum delay between requests to an external service.
+# Args: max_requests_per_second is the allowed request rate; common NCBI value is 3 without an API key.
 class RateLimiter:
+    # Use: initialise the shared lock and interval for the limiter.
+    # Args: max_requests_per_second controls the minimum interval between wait() calls.
     def __init__(self, max_requests_per_second):
         self.min_interval = 1.0 / max_requests_per_second
         self.lock = threading.Lock()
         self.last_request_at = 0.0
 
+    # Use: sleep only as long as needed before the next allowed request.
+    # Args: none; timing is tracked internally.
     def wait(self):
         with self.lock:
             now = time.monotonic()
@@ -73,9 +76,13 @@ class RateLimiter:
                 time.sleep(wait_seconds)
             self.last_request_at = time.monotonic()
 
+# Use: print the project banner at CLI start.
+# Args: none.
 def print_boot_banner():
     print(BOOT_BANNER)
 
+# Use: detect NVIDIA GPU VRAM for Ollama option defaults.
+# Args: none; returns None when nvidia-smi is unavailable.
 def detect_gpu_memory_mb():
     if not shutil.which("nvidia-smi"):
         return None
@@ -107,6 +114,8 @@ def detect_gpu_memory_mb():
 
     return max(memory_values) if memory_values else None
 
+# Use: build Ollama generation options from GPU capacity and optional CLI overrides.
+# Args: gpu_profile_mb forces VRAM budget; num_ctx/num_batch/num_gpu/num_predict/temperature map directly to Ollama options.
 def build_ollama_options(
     gpu_profile_mb=None,
     num_ctx=None,
@@ -145,6 +154,8 @@ def build_ollama_options(
         "options": options,
     }
 
+# Use: show the selected Ollama performance settings before review begins.
+# Args: profile is the dictionary returned by build_ollama_options().
 def print_ollama_performance_profile(profile):
     detected = profile["gpu_memory_mb"]
     detected_text = f"{detected} MB" if detected else "not detected"
@@ -163,6 +174,8 @@ def print_ollama_performance_profile(profile):
     for key in sorted(options):
         print(f"  {key}: {options[key]}")
 
+# Use: prompt interactively for a non-empty disease name.
+# Args: none; used only when --disease is not supplied.
 def ask_disease_name():
     while True:
         disease = input("What disease case reports are you looking for? ").strip()
@@ -170,6 +183,8 @@ def ask_disease_name():
             return disease
         print("Please enter a disease name.")
 
+# Use: resolve CLI model input into a concrete Ollama model name.
+# Args: model may be None, "0" for DEFAULT_MODEL, a menu number, or an explicit model name.
 def resolve_agent_model(model):
     if model is None:
         return ask_agent_model()
@@ -199,6 +214,8 @@ def resolve_agent_model(model):
 
     return model
 
+# Use: interactively ask which local Ollama model should verify documents.
+# Args: none; DEFAULT_MODEL remains option 0.
 def ask_agent_model():
     models = [
         model for model in list_ollama_models()
@@ -229,6 +246,8 @@ def ask_agent_model():
 
     return choice
 
+# Use: list locally installed Ollama model names.
+# Args: none; returns an empty list when Ollama is unavailable.
 def list_ollama_models():
     if not shutil.which("ollama"):
         return []
@@ -255,6 +274,8 @@ def list_ollama_models():
 
     return models
 
+# Use: pull a missing Ollama model when possible.
+# Args: model is the model tag; quiet suppresses pull output and warnings.
 def ensure_ollama_model(model, quiet=False):
     if model in list_ollama_models():
         return
@@ -276,6 +297,8 @@ def ensure_ollama_model(model, quiet=False):
     if result.returncode != 0 and not quiet:
         print(f"Warning: ollama pull failed for {model}. The script will still try to use it.")
 
+# Use: prompt for an integer with a default fallback.
+# Args: prompt is shown to the user; default is used for blank or invalid input.
 def ask_int(prompt, default):
     value = input(f"{prompt} [{default}]: ").strip()
     if not value:
@@ -286,6 +309,8 @@ def ask_int(prompt, default):
         print(f"Invalid number. Using {default}.")
         return default
 
+# Use: prompt for the output directory for accepted reports and final JSON.
+# Args: disease is used to build the default dataset/<disease> path.
 def ask_save_dir(disease):
     default_dir = Path("dataset") / clean_filename(disease.lower().replace(" ", "_"))
     save_dir = input(f"Where do you want to save accepted PDFs/full-text files? [{default_dir}] ").strip()
@@ -293,6 +318,8 @@ def ask_save_dir(disease):
     path.mkdir(parents=True, exist_ok=True)
     return path
 
+# Use: choose and create the final output directory.
+# Args: disease builds the default when save_dir is None; save_dir can be any path string.
 def resolve_save_dir(disease, save_dir):
     if save_dir is None:
         return ask_save_dir(disease)
@@ -301,11 +328,15 @@ def resolve_save_dir(disease, save_dir):
     path.mkdir(parents=True, exist_ok=True)
     return path
 
+# Use: make article titles safe for local filenames.
+# Args: text is any title or label; unsafe characters are removed and whitespace becomes underscores.
 def clean_filename(text):
     text = re.sub(r"[^\w\s.-]", "", text)
     text = re.sub(r"\s+", "_", text)
     return text[:120].strip("_") or "untitled"
 
+# Use: detect login, paywall, or captcha pages that should not be treated as full text.
+# Args: text is visible page text extracted from HTML or a browser.
 def is_bad_page(text):
     bad_terms = [
         "sign in",
@@ -322,6 +353,8 @@ def is_bad_page(text):
     low = text.lower()
     return any(term in low for term in bad_terms)
 
+# Use: convert HTML into readable page text for length checks and review.
+# Args: html is raw page source; navigation and script-like elements are removed.
 def extract_page_text(html):
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "nav", "footer", "header", "aside"]):
@@ -329,6 +362,8 @@ def extract_page_text(html):
     text = soup.get_text("\n", strip=True)
     return re.sub(r"\n{3,}", "\n\n", text)
 
+# Use: download a URL only if it returns PDF content.
+# Args: url is fetched with redirects; out_path is the temporary file path to write.
 def download_pdf(url, out_path):
     try:
         response = requests.get(url, headers=HEADERS, timeout=40, allow_redirects=True)
@@ -340,6 +375,8 @@ def download_pdf(url, out_path):
     except Exception as exc:
         return False, str(exc)
 
+# Use: extract text from a PDF using available Python libraries or pdftotext.
+# Args: pdf_path is a local PDF path; returns an empty string if extraction fails.
 def extract_pdf_text(pdf_path):
     try:
         from pypdf import PdfReader
@@ -379,6 +416,8 @@ def extract_pdf_text(pdf_path):
     except Exception:
         return ""
 
+# Use: save a full-text HTML page as PDF through Playwright.
+# Args: page is a Playwright page; url is rendered; out_path is the PDF destination.
 def render_html_to_pdf(page, url, out_path):
     try:
         if page is None:
@@ -398,9 +437,14 @@ def render_html_to_pdf(page, url, out_path):
     except Exception as exc:
         return False, str(exc)
 
+# Use: show a small terminal spinner around slower work.
+# Args: message is the text shown beside the spinner.
+@contextmanager
 def spinner_status(message):
     done = threading.Event()
 
+    # Use: animate spinner frames until the surrounding context finishes.
+    # Args: none; reads the shared done event.
     def animate():
         frames = "|/-\\"
         index = 0
@@ -420,6 +464,8 @@ def spinner_status(message):
         done.set()
         thread.join()
 
+# Use: split long full text into overlapping review chunks.
+# Args: text is article text; chunk_size and overlap default to CHUNK_CHARS/CHUNK_OVERLAP_CHARS and can be CLI-overridden.
 def chunk_text(text, chunk_size=CHUNK_CHARS, overlap=CHUNK_OVERLAP_CHARS):
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     if not text:
@@ -444,6 +490,8 @@ def chunk_text(text, chunk_size=CHUNK_CHARS, overlap=CHUNK_OVERLAP_CHARS):
 
     return [chunk for chunk in chunks if chunk]
 
+# Use: choose a representative subset of chunks for the agent.
+# Args: chunks is the full chunk list; max_chunks defaults to MAX_AGENT_CHUNKS, with <=0 meaning no limit.
 def select_agent_chunks(chunks, max_chunks=MAX_AGENT_CHUNKS):
     if not max_chunks or max_chunks <= 0 or len(chunks) <= max_chunks:
         return chunks
@@ -462,6 +510,8 @@ def select_agent_chunks(chunks, max_chunks=MAX_AGENT_CHUNKS):
 
     return [chunks[index] for index in sorted(selected_indexes)[:max_chunks]]
 
+# Use: normalise agent JSON fields into clean string lists.
+# Args: value may be a list, a single string, or an empty/unsupported value.
 def normalize_list(value):
     if isinstance(value, list):
         return [str(item).strip() for item in value if str(item).strip()]
@@ -469,6 +519,8 @@ def normalize_list(value):
         return [value.strip()]
     return []
 
+# Use: remove duplicate strings while preserving first-seen order.
+# Args: items is any iterable; limit optionally caps how many unique values are returned.
 def unique_items(items, limit=None):
     seen = []
     for item in items:

@@ -5,23 +5,21 @@ Use: main.py orchestrates Google discovery, PubMed metadata fetch, full-text ret
 """
 
 import argparse
-import time
+import tempfile
 from pathlib import Path
 
-import pubmed
 import retrieval
 import review_agent
-import search
 import utils
-from pubmed import fetch_pubmed_records
-from retrieval import load_existing_full_text_records, retrieve_full_text_records
+from retrieval import (
+    fetch_pubmed_and_retrieve_full_text_records,
+    load_existing_full_text_records,
+)
 from review_agent import review_prepared_full_text_records
 from search import (
     build_google_query,
     count_links_in_search_entries,
     google_search,
-    load_search_results,
-    save_search_results,
 )
 from utils import (
     DEFAULT_MODEL,
@@ -33,6 +31,8 @@ from utils import (
 )
 
 
+# Use: define all command-line options for the pipeline.
+# Args: none; argparse reads process arguments when main() calls parse_args().
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Search Google/PubMed for disease case reports, deduplicate links, and verify full text with Ollama."
@@ -63,13 +63,6 @@ def parse_args():
     )
     parser.add_argument("--ollama-url", help=f"Ollama generate endpoint. Default: {utils.OLLAMA_URL}")
     parser.add_argument("--user-agent", help=f"HTTP user agent for PubMed/full-text requests. Default: {utils.HEADERS['User-Agent']}")
-    parser.add_argument("--search-results-json", help=f"Path for appended raw Google search results. Default: {utils.SEARCH_RESULTS_JSON}")
-    parser.add_argument(
-        "--verify-all-saved-search-results",
-        action="store_true",
-        help="Verify every entry currently saved in search-results-json instead of only this run's links.",
-    )
-    parser.add_argument("--clean-records-json", help=f"Path for fetched/deduplicated PubMed metadata. Default: {utils.CLEAN_RECORDS_JSON}")
     parser.add_argument("--final-json-name", help=f"Filename for final reviewed records inside save-dir. Default: {utils.FINAL_JSON_NAME}")
     parser.add_argument("--min-full-text-chars", type=int, help=f"Minimum extracted characters required before full-text review. Default: {utils.MIN_FULL_TEXT_CHARS}")
     parser.add_argument("--chunk-chars", type=int, help=f"Characters per LLM review chunk. Default: {utils.CHUNK_CHARS}")
@@ -88,6 +81,8 @@ def parse_args():
     return parser.parse_args()
 
 
+# Use: apply one runtime override to several imported modules that cache config globals.
+# Args: name is the setting name; value is the requested override; modules is a list of imported modules to update.
 def _set_many(name, value, modules):
     if value is None:
         return
@@ -96,12 +91,12 @@ def _set_many(name, value, modules):
             setattr(module, name, value)
 
 
+# Use: copy CLI overrides into module-level settings before any work starts.
+# Args: args is the argparse namespace returned by parse_args().
 def configure_runtime(args):
     _set_many("OLLAMA_URL", args.ollama_url, [utils, review_agent])
     if args.user_agent is not None:
         utils.HEADERS["User-Agent"] = args.user_agent
-    _set_many("SEARCH_RESULTS_JSON", args.search_results_json, [utils, search])
-    _set_many("CLEAN_RECORDS_JSON", args.clean_records_json, [utils, pubmed, retrieval])
     _set_many("FINAL_JSON_NAME", args.final_json_name, [utils, review_agent])
     _set_many("MIN_FULL_TEXT_CHARS", args.min_full_text_chars, [utils, retrieval, review_agent])
     _set_many("CHUNK_CHARS", args.chunk_chars, [utils])
@@ -113,6 +108,8 @@ def configure_runtime(args):
     _set_many("MAX_AGENT_TIMEOUTS_PER_ARTICLE", args.max_agent_timeouts, [utils, review_agent])
 
 
+# Use: run the full command-line workflow from search through final review output.
+# Args: none; user options come from parse_args(), and output is written to the selected save directory.
 def main():
     args = parse_args()
     configure_runtime(args)
@@ -155,37 +152,29 @@ def main():
     search_entries = [
         {
             "query": query,
-            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
             "links": links,
         }
     ]
-    save_search_results(query, links)
-
-    saved_search_entries = load_search_results()
-    print("\nVerification input summary:")
+    print("\nPreparation input summary:")
     print(f"Current run links: {count_links_in_search_entries(search_entries)}")
-    print(f"Total links saved in {search.SEARCH_RESULTS_JSON}: {count_links_in_search_entries(saved_search_entries)}")
+    print("Intermediate PubMed/search records will stay in memory only.")
 
-    if args.verify_all_saved_search_results:
-        search_entries_for_verification = saved_search_entries
-        print("Verification mode: all saved search-result entries")
-    else:
-        search_entries_for_verification = search_entries
-        print("Verification mode: current run only")
-
-    records = fetch_pubmed_records(search_entries_for_verification)
-    prepared_records = retrieve_full_text_records(records, save_dir)
-    review_prepared_full_text_records(
-        prepared_records,
-        save_dir,
-        model_name,
-        gpu_profile_mb=args.gpu_profile_mb,
-        num_ctx=args.num_ctx,
-        num_batch=args.num_batch,
-        num_gpu=args.num_gpu,
-        num_predict=args.num_predict,
-        temperature=args.temperature if args.temperature is not None else 0,
-    )
+    with tempfile.TemporaryDirectory(prefix="mcrma_fetched_") as temp_dir:
+        prepared_records = fetch_pubmed_and_retrieve_full_text_records(
+            search_entries,
+            Path(temp_dir),
+        )
+        review_prepared_full_text_records(
+            prepared_records,
+            save_dir,
+            model_name,
+            gpu_profile_mb=args.gpu_profile_mb,
+            num_ctx=args.num_ctx,
+            num_batch=args.num_batch,
+            num_gpu=args.num_gpu,
+            num_predict=args.num_predict,
+            temperature=args.temperature if args.temperature is not None else 0,
+        )
 
 
 if __name__ == "__main__":

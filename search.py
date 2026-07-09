@@ -4,20 +4,23 @@ Author: Vishal Patel (me_Unpredictable)
 Use: search.py contains the google search discovery utilities that collect candidate pubmed links for the medical case report mining pipeline.
 """
 
-import json
-import os
+import re
 import time
 import urllib.parse
 from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-from utils import GOOGLE_PROFILE_DIR, HEADERS, SEARCH_RESULTS_JSON
+from utils import GOOGLE_PROFILE_DIR, HEADERS
 
 
+# Use: build the Google query that targets PubMed case-report pages.
+# Args: disease is the user-supplied disease name, such as "tuberculosis" or "hypertension".
 def build_google_query(disease):
     return f'site:pubmed.ncbi.nlm.nih.gov {disease} "case report"'
 
+# Use: pause for manual completion if Google shows a bot or human verification page.
+# Args: page is a Playwright page already loaded with Google results.
 def wait_if_google_human_check(page):
     human_check_terms = [
         "Our systems have detected unusual traffic",
@@ -39,6 +42,8 @@ def wait_if_google_human_check(page):
         page.wait_for_load_state("domcontentloaded")
         time.sleep(2)
 
+# Use: extract candidate result links from a Google results HTML page.
+# Args: html is the current Google page source; links are canonicalised before returning.
 def extract_google_result_links(html):
     soup = BeautifulSoup(html, "html.parser")
     links = []
@@ -57,12 +62,31 @@ def extract_google_result_links(html):
 
     return links
 
+# Use: unwrap Google redirect URLs and canonicalise the destination.
+# Args: href is a raw href from a result anchor, possibly starting with /url?q=.
 def clean_google_href(href):
     if href.startswith("/url?q="):
         href = href.split("/url?q=", 1)[1].split("&", 1)[0]
         href = urllib.parse.unquote(href)
-    return href
+    return canonicalize_search_url(href)
 
+# Use: normalise search result URLs so duplicate PubMed fragments collapse to one PMID URL.
+# Args: url is a raw or decoded URL; PubMed URLs become https://pubmed.ncbi.nlm.nih.gov/<PMID>/.
+def canonicalize_search_url(url):
+    pmid_match = re.search(r"pubmed\.ncbi\.nlm\.nih\.gov/(\d+)", url)
+    if pmid_match:
+        return f"https://pubmed.ncbi.nlm.nih.gov/{pmid_match.group(1)}/"
+
+    parsed = urllib.parse.urlsplit(url)
+    if not parsed.scheme or not parsed.netloc:
+        return url
+
+    return urllib.parse.urlunsplit(
+        (parsed.scheme, parsed.netloc, parsed.path, parsed.query, "")
+    )
+
+# Use: filter out Google-owned or irrelevant result URLs.
+# Args: href is a canonical URL; only non-Google HTTP(S) links are accepted.
 def is_search_result_link(href):
     if not href.startswith("http"):
         return False
@@ -77,6 +101,8 @@ def is_search_result_link(href):
     ]
     return not any(domain in href for domain in noise_domains)
 
+# Use: collect Google result links with a visible or headless Playwright browser.
+# Args: query is searched; max_results/max_pages limit work; headless toggles browser UI; profile_dir stores Google cookies.
 def google_search(query, max_results=200, max_pages=20, headless=False, profile_dir=GOOGLE_PROFILE_DIR):
     try:
         from playwright.sync_api import sync_playwright
@@ -149,11 +175,11 @@ def google_search(query, max_results=200, max_pages=20, headless=False, profile_
 
                 new_links = len(links) - page_links_before
                 print(f"Raw result links on page: {len(page_candidates)}")
-                print(f"Exact duplicate links on page: {page_duplicate_count}")
+                print(f"Duplicate canonical links on page: {page_duplicate_count}")
                 print(f"Collected {new_links} new unique links from page {page_num + 1}")
                 print(f"Total raw result links seen: {raw_link_count}")
-                print(f"Total exact duplicate links skipped: {exact_duplicate_count}")
-                print(f"Total unique links kept: {len(links)}")
+                print(f"Total duplicate canonical links skipped: {exact_duplicate_count}")
+                print(f"Total unique canonical links kept: {len(links)}")
 
                 if len(links) >= max_results:
                     print("\nMaximum result limit reached.")
@@ -166,44 +192,12 @@ def google_search(query, max_results=200, max_pages=20, headless=False, profile_
 
     print("\nGoogle link summary:")
     print(f"Raw result links found: {raw_link_count}")
-    print(f"Exact duplicate links skipped: {exact_duplicate_count}")
-    print(f"Unique links kept for PubMed review: {len(links)}")
+    print(f"Duplicate canonical links skipped: {exact_duplicate_count}")
+    print(f"Unique canonical links kept for PubMed review: {len(links)}")
 
     return links
 
-def save_search_results(query, links, filename=SEARCH_RESULTS_JSON):
-    data = []
-    if os.path.exists(filename):
-        try:
-            with open(filename, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-                data = loaded if isinstance(loaded, list) else []
-        except Exception as exc:
-            print(f"Could not read existing {filename}: {exc}. Overwriting.")
-
-    data.append(
-        {
-            "query": query,
-            "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "links": links,
-        }
-    )
-
-    with open(filename, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
-
-    print(f"\nSaved query and {len(links)} links to {filename}.")
-
-def load_search_results(filename=SEARCH_RESULTS_JSON):
-    try:
-        with open(filename, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            return data if isinstance(data, list) else []
-    except FileNotFoundError:
-        return []
-    except Exception as exc:
-        print(f"Could not read {filename}: {exc}. Using current run only.")
-        return []
-
+# Use: count all links across in-memory search result entries.
+# Args: search_entries is a list of dictionaries with a links list.
 def count_links_in_search_entries(search_entries):
     return sum(len(entry.get("links", [])) for entry in search_entries)

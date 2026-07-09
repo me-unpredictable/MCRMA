@@ -5,6 +5,7 @@ Use: review_agent.py contains the ollama review agent utilities that verify doct
 """
 
 import json
+import contextlib
 import shutil
 from pathlib import Path
 
@@ -30,6 +31,8 @@ from utils import (
 )
 
 
+# Use: ask Ollama to review one text chunk for doctor-useful case-report evidence.
+# Args: record supplies title/context; chunk is article text; chunk_number/total_chunks aid the prompt; model_name and ollama_options configure Ollama.
 def ask_ollama_chunk(record, chunk, chunk_number, total_chunks, model_name, ollama_options):
     prompt = f"""
 You are reviewing ONE SMALL CHUNK from a medical article.
@@ -161,6 +164,8 @@ CHUNK {chunk_number} OF {total_chunks}:
         "reason": review.get("reason", ""),
     }
 
+# Use: combine chunk-level agent reviews into one article-level decision.
+# Args: record is the article metadata; chunk_reviews are parsed JSON reviews; total_chunks is the selected chunk count.
 def build_chunked_review(record, chunk_reviews, total_chunks):
     helpful_reviews = [
         review for review in chunk_reviews
@@ -287,6 +292,8 @@ def build_chunked_review(record, chunk_reviews, total_chunks):
 
     return review
 
+# Use: create a standard rejection review when full text is missing or unusable.
+# Args: reason is user-readable; missing_data lists the fields that prevented review.
 def missing_text_review(reason, missing_data):
     return {
         "decision": "reject",
@@ -313,6 +320,8 @@ def missing_text_review(reason, missing_data):
         "suitable_for_dataset": False,
     }
 
+# Use: split full text into selected chunks and review them with Ollama.
+# Args: record is updated with chunk counts; full_text is article text; model_name and ollama_options configure Ollama.
 def ask_ollama_full_text(record, full_text, model_name, ollama_options):
     all_chunks = chunk_text(full_text)
     if not all_chunks:
@@ -365,6 +374,8 @@ def ask_ollama_full_text(record, full_text, model_name, ollama_options):
     )
     return review
 
+# Use: turn a final status and review reason into a concise console message.
+# Args: record is a reviewed article dictionary with final_status and optional full_text_review.
 def format_final_status(record):
     status = record.get("final_status", "unknown")
     review = record.get("full_text_review") or {}
@@ -412,6 +423,8 @@ def format_final_status(record):
         detail += f" ({reason})"
     return detail
 
+# Use: map an accepted prepared source type to the final status string.
+# Args: record supplies prepared_full_text_source_type; review supplies the accept/reject decision.
 def final_status_for_prepared_source(record, review):
     if review.get("decision") != "accept":
         return "rejected_after_full_text_review"
@@ -425,6 +438,8 @@ def final_status_for_prepared_source(record, review):
         return "accepted_html_saved_as_txt"
     return "accepted_prepared_full_text"
 
+# Use: add flat agent summary fields for easier filtering in final JSON.
+# Args: record is updated in place after full_text_review has been attached.
 def attach_review_summary(record):
     review = record.get("full_text_review") or {}
     decision = review.get("decision", "error" if record.get("final_status") == "error" else "unknown")
@@ -435,6 +450,8 @@ def attach_review_summary(record):
     record["agent_rejected"] = decision == "reject"
     return record
 
+# Use: choose a non-conflicting output file path.
+# Args: path is the desired output path; _2, _3, etc. are added when needed.
 def unique_output_path(path):
     if not path.exists():
         return path
@@ -450,6 +467,8 @@ def unique_output_path(path):
             return candidate
         counter += 1
 
+# Use: save an accepted case report into the selected output directory.
+# Args: record supplies text or a temporary source PDF; save_dir is the final accepted-files directory.
 def save_accepted_case_report_file(record, save_dir):
     pmid = record.get("pmid", "unknown")
     title = clean_filename(record.get("title", "")) or "case_report"
@@ -469,6 +488,35 @@ def save_accepted_case_report_file(record, save_dir):
     record["saved_file"] = str(output_path)
     return output_path
 
+# Use: delete a temporary fetched file after review.
+# Args: record may contain prepared_full_text_file and temporary_fetched_file; accepted copies are preserved.
+def cleanup_temporary_fetched_file(record):
+    if not record.get("temporary_fetched_file"):
+        return
+
+    file_path = record.get("prepared_full_text_file")
+    if not file_path:
+        return
+
+    path = Path(file_path)
+    saved_file = record.get("saved_file")
+    if saved_file and path.exists() and path.resolve() == Path(saved_file).resolve():
+        return
+
+    with contextlib.suppress(FileNotFoundError):
+        path.unlink()
+
+# Use: remove bulky or temporary fields before writing final JSON.
+# Args: record is the reviewed article; returns a shallow cleaned copy.
+def final_json_record(record):
+    clean = dict(record)
+    clean.pop("prepared_full_text", None)
+    clean.pop("prepared_full_text_file", None)
+    clean.pop("temporary_fetched_file", None)
+    return clean
+
+# Use: review one prepared full-text record and save it if accepted.
+# Args: record contains prepared_full_text; model_name and ollama_options configure Ollama; save_dir receives accepted files.
 def review_prepared_full_text_record(record, model_name, ollama_options, save_dir):
     full_text = record.get("prepared_full_text", "")
 
@@ -498,6 +546,8 @@ def review_prepared_full_text_record(record, model_name, ollama_options, save_di
 
     return attach_review_summary(record)
 
+# Use: review all prepared records and write the single final JSON output.
+# Args: records are in-memory prepared articles; save_dir receives JSON/files; GPU and chunk settings override Ollama defaults when provided.
 def review_prepared_full_text_records(
     records,
     save_dir,
@@ -549,7 +599,7 @@ def review_prepared_full_text_records(
             total=len(records),
             unit="article",
             desc="Review",
-            bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}] {postfix}",
+            bar_format="{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]\n{postfix}",
         )
 
     summary_counts = {"accepted": 0, "rejected": 0, "error": 0}
@@ -564,7 +614,8 @@ def review_prepared_full_text_records(
 
         try:
             updated = review_prepared_full_text_record(record, model_name, ollama_options, save_dir)
-            reviewed.append(updated)
+            cleanup_temporary_fetched_file(updated)
+            reviewed.append(final_json_record(updated))
             if str(updated.get("final_status", "")).startswith("accepted"):
                 summary_counts["accepted"] += 1
             elif updated.get("final_status") == "error":
@@ -590,7 +641,8 @@ def review_prepared_full_text_records(
             record["final_status"] = "error"
             record["full_text_error"] = str(exc)
             attach_review_summary(record)
-            reviewed.append(record)
+            cleanup_temporary_fetched_file(record)
+            reviewed.append(final_json_record(record))
             summary_counts["error"] += 1
             if tqdm:
                 iterable.set_postfix(
