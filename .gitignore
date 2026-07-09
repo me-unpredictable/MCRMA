@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+tmp/
+dataset/
+
+search_results.json
+clean_pubmed_records.json
+ollama_reviewed_records.json
+full_text_reviewed_records.json
