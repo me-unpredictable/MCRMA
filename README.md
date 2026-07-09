@@ -1,6 +1,17 @@
 # Medical Case Report Mining Agent (MCRMA)
 
-Medical Case Report Mining Agent (MCRMA) is a command-line literature mining tool for finding PubMed case-report pages, retrieving accessible full text, and using a local Ollama model to decide whether the article contains patient-specific clinical information useful for dataset creation.
+```text
+ __  __  ____ ____  __  __    _
+|  \/  |/ ___|  _ \|  \/  |  / \
+| |\/| | |   | |_) | |\/| | / _ \
+| |  | | |___|  _ <| |  | |/ ___ \
+|_|  |_|\____|_| \_\_|  |_/_/   \_\
+
+Medical Case Report Mining Agent
+MCRMA | PubMed discovery -> full-text review -> verified case reports
+```
+
+Medical Case Report Mining Agent (MCRMA) is a command-line literature mining tool for finding PubMed case-report pages, retrieving accessible full text, and using a local LLM agent to decide whether the article contains patient-specific clinical information useful for dataset creation.
 
 The pipeline:
 
@@ -9,7 +20,7 @@ The pipeline:
 3. Retrieves PubMed metadata through NCBI E-utilities.
 4. Looks for accessible full text through PubMed Central, DOI/publisher links, HTML pages, and PDF links.
 5. Extracts article text from PMC XML, HTML, PDF files, or existing local `.txt`/`.pdf` files.
-6. Reviews extracted text with a local Ollama model.
+6. Reviews extracted text with a local LLM agent.
 7. Saves accepted case-report files and writes a JSON file containing every reviewed record.
 
 Articles are rejected when full text cannot be retrieved, accessible text is too short for review, access appears blocked by login/paywall/captcha pages, PDF text cannot be extracted, or the Ollama review does not find enough doctor-useful patient case information.
@@ -36,7 +47,7 @@ This project is for literature mining and dataset preparation. It is not a medic
 * `search.py`: Google search and PubMed-link collection.
 * `pubmed.py`: PubMed and PubMed Central metadata helpers.
 * `retrieval.py`: full-text retrieval from PMC XML, publisher pages, PDFs, and existing local files.
-* `review_agent.py`: Ollama review, final decisions, output JSON, and accepted-file saving.
+* `review_agent.py`: LLM agent review, final decisions, output JSON, and accepted-file saving.
 * `utils.py`: shared settings, prompts, file helpers, Ollama options, and text/PDF utilities.
 * `requirements.txt`: Python package dependencies.
 
@@ -73,13 +84,13 @@ Verify Ollama is available:
 ollama --version
 ```
 
-Pull the default model:
+Pull the default LLM agent model:
 
 ```bash
 ollama pull llama3.2:1b
 ```
 
-Other locally installed Ollama models can also be selected.
+Other locally installed Ollama models can also be selected as the LLM agent.
 
 ## Running
 
@@ -95,7 +106,7 @@ If required command-line arguments are not supplied, the program asks for them i
 * output directory
 * maximum Google results
 * maximum Google result pages
-* Ollama model
+* LLM agent
 
 Example command:
 
@@ -127,7 +138,7 @@ When `--save-dir` is omitted in this mode, the reviewed JSON and accepted file c
 | Argument | Description |
 | --- | --- |
 | `--disease` | Disease name used to build the Google query. |
-| `--model` | Ollama model used for review. Use `0` for the default model. |
+| `--model` | Local Ollama model used as the LLM agent. Use `0` for the default agent. |
 | `--save-dir` | Output directory for accepted files and the final JSON. |
 | `--review-existing-path` | Review existing `.pdf`/`.txt` files instead of searching. |
 | `--max-results` | Maximum unique Google result links to keep. |
