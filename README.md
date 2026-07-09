@@ -34,7 +34,7 @@ This project is for literature mining and dataset preparation. It is not a medic
 * PubMed Central XML full-text retrieval when available
 * Publisher/DOI/PMC full-text and PDF discovery
 * PDF and HTML text extraction
-* Local Ollama-based review of extracted full text
+* Local LLM Agent-based review of extracted full text
 * Chunked review for long articles
 * Automatic rejection of inaccessible, too-short, or unsuitable records
 * Saving of accepted report files
@@ -180,7 +180,7 @@ Retrieve PMC XML, HTML, or PDF Text
         |
 Chunk Full Text
         |
-Ollama Review
+LLM Agent Review
         |
 Accept or Reject
         |
